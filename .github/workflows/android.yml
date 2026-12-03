@@ -64,7 +64,12 @@ jobs:
       - name: Sync Capacitor
         working-directory: project
         run: npx cap sync android
-
+              - name: Register Capacitor Android module
+        working-directory: project/android
+        run: |
+          grep -q "apply from: 'capacitor.settings.gradle'" settings.gradle || echo "apply from: 'capacitor.settings.gradle'" >> settings.gradle
+          grep -q "include ':capacitor-android'" capacitor.settings.gradle
+          
       - name: Fix Capacitor Android project dependency
         working-directory: project
         shell: bash
