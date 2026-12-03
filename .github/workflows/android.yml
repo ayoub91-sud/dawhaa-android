@@ -18,8 +18,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check source archive
+        run: |
+          test -f source.zip || { echo "ERROR: source.zip is missing from the repository root."; exit 1; }
+          unzip -tq source.zip
+
       - name: Unpack Android project
-        run: unzip -q source.zip -d project
+        run: |
+          mkdir -p project
+          unzip -q source.zip -d project
+
+          if [ ! -f project/package.json ]; then
+            PACKAGE_FILE="$(find project -mindepth 2 -maxdepth 4 -type f -name package.json -print -quit)"
+            if [ -n "$PACKAGE_FILE" ]; then
+              PROJECT_ROOT="${PACKAGE_FILE%/package.json}"
+              shopt -s dotglob
+              mv "$PROJECT_ROOT"/* project/
+            fi
+          fi
+
+          test -f project/package.json || { echo "ERROR: package.json was not found at the project root."; find project -maxdepth 3 -type f | head -80; exit 1; }
+          test -f project/www/index.html || { echo "ERROR: project/www/index.html was not found."; find project -maxdepth 3 -type f | head -80; exit 1; }
+          test -d project/android || { echo "ERROR: project/android folder was not found."; exit 1; }
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -27,26 +47,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Node.js
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'- 
-          - name: Setup Android SDK
-  uses: android-actions/setup-android@v4
-  with:
-    packages: 'platform-tools'
-          name: Install Android packages
-  run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          node-version: '22'
 
-      - name: Install npm dependencies
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android 35 platform and build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install project dependencies
         working-directory: project
         run: npm install
 
-      - name: Sync Capacitor
+      - name: Sync Capacitor Android project
         working-directory: project
         run: npx cap sync android
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -55,7 +77,7 @@ jobs:
         working-directory: project/android
         run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: dawha-debug-apk
