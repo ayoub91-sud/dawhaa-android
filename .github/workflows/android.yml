@@ -18,13 +18,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check source archive
+      - name: Check and unpack source.zip
         run: |
-          test -f source.zip || { echo "ERROR: source.zip is missing from the repository root."; exit 1; }
+          test -f source.zip || { echo "ERROR: source.zip is missing from repository root"; exit 1; }
           unzip -tq source.zip
-
-      - name: Unpack Android project
-        run: |
           mkdir -p project
           unzip -q source.zip -d project
 
@@ -37,9 +34,9 @@ jobs:
             fi
           fi
 
-          test -f project/package.json || { echo "ERROR: package.json was not found at the project root."; find project -maxdepth 3 -type f | head -80; exit 1; }
-          test -f project/www/index.html || { echo "ERROR: project/www/index.html was not found."; find project -maxdepth 3 -type f | head -80; exit 1; }
-          test -d project/android || { echo "ERROR: project/android folder was not found."; exit 1; }
+          test -f project/package.json || { echo "ERROR: package.json not found at project root"; exit 1; }
+          test -f project/www/index.html || { echo "ERROR: www/index.html not found"; exit 1; }
+          test -f project/android/app/build.gradle || { echo "ERROR: android/app/build.gradle not found"; exit 1; }
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -57,16 +54,52 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install Android 35 platform and build tools
+      - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Install project dependencies
+      - name: Install npm dependencies
         working-directory: project
         run: npm install
 
-      - name: Sync Capacitor Android project
+      - name: Sync Capacitor
         working-directory: project
         run: npx cap sync android
+
+      - name: Fix Capacitor Android project dependency
+        working-directory: project
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle_file = Path("android/app/build.gradle")
+          text = gradle_file.read_text(encoding="utf-8")
+
+          # Use Capacitor's local Gradle module from node_modules.
+          text, count = re.subn(
+              r"implementation\s+['\"]com\.getcapacitor:capacitor-android:[^'\"]+['\"]",
+              "implementation project(':capacitor-android')",
+              text,
+          )
+
+          if count == 0 and "implementation project(':capacitor-android')" not in text:
+              raise SystemExit("Capacitor dependency not found in android/app/build.gradle")
+
+          if "apply from: 'capacitor.build.gradle'" not in text:
+              text += "\napply from: 'capacitor.build.gradle'\n"
+
+          gradle_file.write_text(text, encoding="utf-8")
+          print("Capacitor dependency now uses the local Gradle module.")
+          PY
+
+      - name: Verify Capacitor Gradle module
+        working-directory: project/android
+        run: |
+          test -f capacitor.settings.gradle || { echo "ERROR: capacitor.settings.gradle was not generated"; exit 1; }
+          test -f app/capacitor.build.gradle || { echo "ERROR: app/capacitor.build.gradle was not generated"; exit 1; }
+          grep -q "capacitor-android" capacitor.settings.gradle || { echo "ERROR: capacitor-android module is missing"; exit 1; }
+          grep -q "implementation project(':capacitor-android')" app/build.gradle || { echo "ERROR: app/build.gradle still has the wrong dependency"; exit 1; }
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
